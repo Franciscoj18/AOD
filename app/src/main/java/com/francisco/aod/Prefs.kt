@@ -77,6 +77,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("animate", true)
         set(v) = sp.edit().putBoolean("animate", v).apply()
 
+    /** Últimos eventos, para saber por qué no apareció el reloj. */
+    val log: String
+        get() = sp.getString("log", "") ?: ""
+
+    fun addLog(msg: String) {
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val lines = (listOf("$time  $msg") + log.lines().filter { it.isNotBlank() }).take(12)
+        sp.edit().putString("log", lines.joinToString("\n")).apply()
+    }
+
     companion object {
         /** Opciones del límite de tiempo, en minutos. 0 = sin límite. */
         val TIMEOUTS = intArrayOf(1, 2, 5, 10, 15, 30, 60, 0)

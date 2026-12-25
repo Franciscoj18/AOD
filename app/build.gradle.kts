@@ -11,8 +11,8 @@ android {
         applicationId = "com.francisco.aod"
         minSdk = 30          // Android 11 o superior
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     signingConfigs {

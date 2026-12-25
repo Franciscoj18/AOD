@@ -32,7 +32,11 @@ class AodService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> onScreenOff()
-                Intent.ACTION_USER_PRESENT -> AodState.suppressed = false
+                Intent.ACTION_SCREEN_ON -> onScreenOn()
+                Intent.ACTION_USER_PRESENT -> {
+                    AodState.suppressed = false
+                    log("Desbloqueado")
+                }
                 Intent.ACTION_POWER_CONNECTED -> onPowerConnected()
             }
         }
@@ -44,6 +48,7 @@ class AodService : Service() {
         startInForeground()
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_POWER_CONNECTED)
         }
@@ -72,45 +77,81 @@ class AodService : Service() {
 
     // ---------------------------------------------------------------- lógica
 
+    /** true solo si la pantalla del reloj existe de verdad (corrige un estado viejo). */
+    private fun reallyShowing(): Boolean {
+        if (!AodState.showing) return false
+        val a = AodState.activity?.get()
+        if (a == null || a.isFinishing || a.isDestroyed) {
+            AodState.showing = false
+            AodState.activity = null
+            return false
+        }
+        return true
+    }
+
     private fun onScreenOff() {
-        if (AodState.showing) {
+        if (reallyShowing()) {
             // Se apagó la pantalla mientras se veía el reloj: el usuario presionó
-            // el botón de encendido o se acabó el tiempo. Se queda apagada hasta desbloquear.
+            // el botón de encendido o se acabó el tiempo. Se queda apagada hasta
+            // que se vuelva a encender la pantalla.
             AodState.suppressed = true
             AodState.activity?.get()?.finishQuietly()
+            log("Pantalla apagada con el reloj visible: se queda apagada")
             return
         }
-        if (AodState.suppressed || !canShow()) return
+        if (AodState.suppressed) {
+            log("Pantalla apagada: reloj en pausa hasta encender la pantalla")
+            return
+        }
+        val why = whyNot()
+        if (why != null) {
+            log("Pantalla apagada: no se muestra ($why)")
+            return
+        }
         // Una pausa corta para que el sistema termine de bloquear la pantalla.
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({ launchClock() }, 350)
     }
 
-    private fun onPowerConnected() {
-        val pm = getSystemService(PowerManager::class.java)
-        if (pm.isInteractive || AodState.showing) return
-        // Al conectar el cargador con la pantalla apagada, se muestra el reloj.
-        AodState.suppressed = false
-        if (canShow()) handler.postDelayed({ launchClock() }, 350)
+    /** Al encender la pantalla (botón, cargador…) se quita la pausa. */
+    private fun onScreenOn() {
+        if (!reallyShowing() && AodState.suppressed) {
+            AodState.suppressed = false
+            log("Pantalla encendida: el reloj vuelve a estar listo")
+        }
     }
 
-    private fun canShow(): Boolean {
-        if (!prefs.enabled) return false
+    private fun onPowerConnected() {
+        val pm = getSystemService(PowerManager::class.java)
+        AodState.suppressed = false
+        if (pm.isInteractive || reallyShowing()) return
+        // Al conectar el cargador con la pantalla apagada, se muestra el reloj.
+        if (whyNot() == null) handler.postDelayed({ launchClock() }, 350)
+    }
+
+    /** Motivo por el que no se debe mostrar el reloj, o null si sí se puede. */
+    private fun whyNot(): String? {
+        if (!prefs.enabled) return "desactivado"
         // No interrumpir llamadas.
         val audio = getSystemService(AudioManager::class.java)
         if (audio.mode == AudioManager.MODE_IN_CALL ||
             audio.mode == AudioManager.MODE_IN_COMMUNICATION ||
             audio.mode == AudioManager.MODE_RINGTONE
-        ) return false
+        ) return "llamada"
         val (level, charging) = batteryInfo(this)
-        if (prefs.onlyCharging && !charging) return false
-        if (!charging && level < prefs.minBattery) return false
-        return true
+        if (prefs.onlyCharging && !charging) return "no está cargando"
+        if (!charging && level < prefs.minBattery) return "batería baja"
+        return null
     }
 
     private fun launchClock() {
         val pm = getSystemService(PowerManager::class.java)
-        if (pm.isInteractive || AodState.showing) return
+        if (pm.isInteractive) {
+            log("La pantalla se volvió a encender antes de abrir el reloj")
+            return
+        }
+        if (reallyShowing()) return
+        log("Abriendo el reloj")
         val intent = Intent(this, AodActivity::class.java).addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
         )
@@ -122,13 +163,20 @@ class AodService : Service() {
                 // si el sistema lo bloquea, probamos con la notificación de pantalla completa
             }
         }
+        log(if (Settings.canDrawOverlays(this)) "Android bloqueó abrir el reloj; probando plan B"
+            else "Falta el permiso «Mostrar sobre otras apps»; probando plan B")
         launchWithFullScreenNotification(intent)
     }
+
+    private fun log(msg: String) = Prefs(this).addLog(msg)
 
     /** Plan B: notificación de pantalla completa (como las alarmas). */
     private fun launchWithFullScreenNotification(intent: Intent) {
         val nm = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) return
+        if (Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) {
+            log("Plan B sin permiso de pantalla completa: no se pudo abrir")
+            return
+        }
         val pi = PendingIntent.getActivity(
             this, 1, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

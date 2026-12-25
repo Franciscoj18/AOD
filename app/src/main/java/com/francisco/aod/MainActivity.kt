@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private val permissionRows = mutableListOf<() -> Unit>()
     private lateinit var preview: ImageView
+    private lateinit var logText: TextView
     private val dp get() = resources.displayMetrics.density
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -200,11 +201,23 @@ class MainActivity : Activity() {
             }
         })
         note("Para salir de la prueba, toca dos veces la pantalla.")
+
+        // ---------------------------------------------------------- diagnóstico
+        section("Diagnóstico")
+        note("Últimos eventos. Si el reloj no aparece, aquí se ve el motivo.")
+        logText = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(0, px(6), 0, 0)
+        }
+        root.addView(logText)
     }
 
     override fun onResume() {
         super.onResume()
         permissionRows.forEach { it() }
+        logText.text = prefs.log.ifBlank { "Todavía no hay eventos." }
         if (prefs.enabled) AodService.start(this)
     }
 

@@ -92,6 +92,7 @@ class AodActivity : Activity() {
         }
         sticky?.let { onBattery(it) }
 
+        prefs.addLog("Reloj visible")
         AodState.addListener(stateListener)
         startProximity()
         scheduleTimeout()
@@ -183,6 +184,7 @@ class AodActivity : Activity() {
         sleeping = true
         handler.removeCallbacksAndMessages(null)
         view.sleep()
+        prefs.addLog("Tiempo cumplido o sin carga: la pantalla se apagará sola")
         proximityLock?.let { if (it.isHeld) it.release() }
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { screenBrightness = 0.01f }
